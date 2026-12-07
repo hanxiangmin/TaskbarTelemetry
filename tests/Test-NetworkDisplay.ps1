@@ -15,6 +15,7 @@ $renderer = $assembly.GetType('TaskbarTelemetry.TaskbarRenderer', $true)
 $rate = $renderer.GetMethod('Rate', $staticFlags)
 $buildSlots = $renderer.GetMethod('BuildSlots', $staticFlags)
 $draw = $renderer.GetMethod('Draw', $staticFlags)
+$resetCountdown = $renderer.GetMethod('ResetCountdown', $staticFlags)
 $script:assertions = 0
 
 function Assert-Display([bool]$Passed, [string]$Message) {
@@ -26,6 +27,77 @@ function New-Metric([string]$Name) {
 }
 function Slot-Field($Slot, [string]$Name) {
     return $Slot.GetType().GetField($Name, $instanceFlags).GetValue($Slot)
+}
+
+$providerType = $assembly.GetType('TaskbarTelemetry.ProviderQuotaMetric', $true)
+$providerConstructor = $providerType.GetConstructor([type[]]@([string], [string]))
+$codexSource = $providerConstructor.Invoke([object[]]@('codex', 'Codex'))
+$codexSource.HasConnected = $true
+$geminiSource = $providerConstructor.Invoke([object[]]@('gemini', 'Gemini'))
+$geminiSource.ShowWhenUnavailable = $true
+$sourceListType = [Collections.Generic.List[object]].GetGenericTypeDefinition().MakeGenericType([type[]]@($providerType))
+$sources = [Activator]::CreateInstance($sourceListType)
+$sources.Add($codexSource)
+$sources.Add($geminiSource)
+$rotation = New-Metric 'QuotaRotation'
+$selectQuota = $rotation.GetType().GetMethod('Select', $instanceFlags)
+foreach ($step in @(
+    @{ Seconds = 0; Provider = 'codex' }, @{ Seconds = 4.999; Provider = 'codex' },
+    @{ Seconds = 5; Provider = 'gemini' }, @{ Seconds = 9.999; Provider = 'gemini' },
+    @{ Seconds = 10; Provider = 'codex' }
+)) {
+    $selected = $selectQuota.Invoke($rotation, [object[]]@($sources, [TimeSpan]::FromSeconds($step.Seconds)))
+    Assert-Display ($selected.ProviderId -eq $step.Provider) "Quota rotation mismatch at $($step.Seconds) seconds"
+}
+Assert-Display (-not $geminiSource.HasConnected -and $null -eq $geminiSource.RemainingPercent) 'Unavailable Gemini must keep its quota unknown'
+$geminiSource.ShowWhenUnavailable = $false
+$selected = $selectQuota.Invoke($rotation, [object[]]@($sources, [TimeSpan]::FromSeconds(15)))
+Assert-Display ($selected.ProviderId -eq 'codex') 'Unavailable sources without explicit display should stay hidden'
+$geminiCollector = New-Metric 'GeminiQuotaCollector'
+$geminiSample = $geminiCollector.GetType().GetMethod('Collect', $instanceFlags).Invoke($geminiCollector, [object[]]@())
+Assert-Display ($geminiSample.ProviderId -eq 'gemini' -and $null -eq $geminiSample.RemainingPercent) 'Gemini discovery must not manufacture quota readings'
+$geminiCollector.Dispose()
+
+if ($PSEdition -eq 'Desktop') {
+    $antigravity = $assembly.GetType('TaskbarTelemetry.AntigravityQuotaSource', $true)
+    $parseGeminiStatus = $antigravity.GetMethod('ParseStatus', $staticFlags)
+    $quotaNow = [DateTime]::Now
+    $resetAt = $quotaNow.AddHours(3).ToUniversalTime().ToString('o')
+    [string]$geminiFixture = @{
+        userStatus = @{ cascadeModelConfigData = @{ clientModelConfigs = @(
+            @{ label = 'Claude demo'; quotaInfo = @{ remainingFraction = 0.0; resetTime = $resetAt } },
+            @{ label = 'Gemini demo high'; quotaInfo = @{ remainingFraction = 0.985504; resetTime = $resetAt } },
+            @{ label = 'Gemini demo low'; quotaInfo = @{ remainingFraction = 0.75; resetTime = $resetAt } }
+        ) } }
+    } | ConvertTo-Json -Depth 8 -Compress
+    $parsedGemini = $parseGeminiStatus.Invoke($null, [object[]]@($geminiFixture, $quotaNow))
+    Assert-Display ([Math]::Abs($parsedGemini.RemainingPercent - 75) -lt 0.00001 -and
+        $parsedGemini.Primary.Name -eq 'Gemini demo low') 'Gemini must use the lowest Gemini quota and exclude third-party models'
+    Assert-Display ($parsedGemini.Primary.ResetsAtLocal.ToUniversalTime() -eq $quotaNow.AddHours(3).ToUniversalTime()) 'Gemini reset time conversion failed'
+    foreach ($fractionCase in @(
+        @{ Fraction = 0.0; Expected = 0 }, @{ Fraction = 1.0; Expected = 100 },
+        @{ Fraction = -0.1; Expected = $null }, @{ Fraction = 1.1; Expected = $null },
+        @{ Fraction = 'NaN'; Expected = $null }, @{ Fraction = $null; Expected = $null }
+    )) {
+        [string]$fixture = @{ userStatus = @{ cascadeModelConfigData = @{ clientModelConfigs = @(
+            @{ label = 'Gemini demo'; quotaInfo = @{ remainingFraction = $fractionCase.Fraction; resetTime = $resetAt } }
+        ) } } } | ConvertTo-Json -Depth 8 -Compress
+        $parsed = $parseGeminiStatus.Invoke($null, [object[]]@($fixture, $quotaNow))
+        Assert-Display ($parsed.RemainingPercent -eq $fractionCase.Expected) 'Gemini quota boundary or invalid value failed'
+    }
+    $expiredFixture = $geminiFixture.Replace($resetAt, $quotaNow.AddSeconds(-1).ToUniversalTime().ToString('o'))
+    $expiredGemini = $parseGeminiStatus.Invoke($null, [object[]]@($expiredFixture, $quotaNow))
+    Assert-Display ($null -eq $expiredGemini.RemainingPercent) 'Past Gemini reset times must not remain current'
+    $geminiHistory = New-Metric 'QuotaHistory'
+    $observeGemini = $geminiHistory.GetType().GetMethod('Observe', $instanceFlags)
+    $freshGemini = $observeGemini.Invoke($geminiHistory, [object[]]@($parsedGemini, $quotaNow))
+    Assert-Display ($freshGemini.HasConnected -and $freshGemini.State -eq 'Connected') 'Fresh Gemini quota did not connect'
+    $staleGemini = $observeGemini.Invoke($geminiHistory, [object[]]@($geminiSource, $quotaNow.AddSeconds(76)))
+    Assert-Display ($staleGemini.State -eq 'Stale' -and $staleGemini.RemainingPercent -eq 75) 'Gemini read failure must retain the last known reading as stale'
+    $expiredGemini = $observeGemini.Invoke($geminiHistory, [object[]]@($geminiSource, $quotaNow.AddMinutes(5)))
+    Assert-Display ($expiredGemini.State -eq 'Expired' -and $null -eq $expiredGemini.RemainingPercent) 'Gemini stale quota must expire after five minutes'
+} else {
+    Write-Host 'Gemini JSON parser checks require Windows PowerShell / .NET Framework and were skipped in PowerShell Core.'
 }
 
 $cases = @(
@@ -64,6 +136,23 @@ foreach ($case in $cases) {
     $actual = $rate.Invoke($null, [object[]]@($case.Bytes, [bool]$case.InBytes))
     Assert-Display ($actual -ceq $case.Text) "Rate mismatch: expected $($case.Text), got $actual"
 }
+$countdownNow = [DateTime]::new(2026, 11, 30, 12, 0, 0, [DateTimeKind]::Local)
+$dayLabel = [string][char]0x5929
+$hourLabel = [string][char]0x65F6
+$minuteLabel = [string][char]0x5206
+foreach ($countdownCase in @(
+    @{ Offset = [TimeSpan]::FromHours(51); Text = "2${dayLabel}3${hourLabel}" },
+    @{ Offset = [TimeSpan]::FromHours(24); Text = "24${hourLabel}0${minuteLabel}" },
+    @{ Offset = [TimeSpan]::FromMinutes(1439); Text = "23${hourLabel}59${minuteLabel}" },
+    @{ Offset = [TimeSpan]::FromMinutes(1); Text = "0${hourLabel}1${minuteLabel}" },
+    @{ Offset = [TimeSpan]::FromSeconds(30); Text = "0${hourLabel}0${minuteLabel}" }
+)) {
+    $actual = $resetCountdown.Invoke($null, [object[]]@($countdownNow.Add($countdownCase.Offset), $countdownNow))
+    Assert-Display ($actual -ceq $countdownCase.Text) "Countdown mismatch: expected $($countdownCase.Text), got $actual"
+}
+Assert-Display ($resetCountdown.Invoke($null, [object[]]@($null, $countdownNow)) -ceq '--') 'Missing reset time should be unknown'
+$resetPending = [string][char]0x5F85 + [char]0x5237 + [char]0x65B0
+Assert-Display ($resetCountdown.Invoke($null, [object[]]@($countdownNow.AddSeconds(-1), $countdownNow)) -ceq $resetPending) 'Elapsed reset should await refresh'
 
 $settings = New-Metric 'AppSettings'
 $settings.GetType().GetProperty('CpuAlias').SetValue($settings, 'i9-10980XE', $null)
@@ -82,6 +171,7 @@ foreach ($gpuCount in @(0, 1, 2)) {
     $snapshot.CpuFrequency.Megahertz = 3900
     $snapshot.Codex.Primary = New-Metric 'QuotaWindowMetric'
     $snapshot.Codex.Primary.UsedPercent = 0
+    $snapshot.Codex.Primary.ResetsAtLocal = [DateTime]::Now.AddHours(23).AddMinutes(59)
     $quotaType = $assembly.GetType('TaskbarTelemetry.ProviderQuotaMetric', $true)
     $quota = $quotaType.GetMethod('FromCodex').Invoke($null, [object[]]@($snapshot.Codex.PSObject.BaseObject))
     $quota.State = 'Stale'
@@ -120,13 +210,18 @@ foreach ($gpuCount in @(0, 1, 2)) {
                     $bounds = Slot-Field $slot 'Bounds'
                     $text = Slot-Field $slot 'Text'
                     $slotFont = if (Slot-Field $slot 'CpuFont') { $cpuFont } else { $font }
-                    $measured = $graphics.MeasureString($text, $slotFont, 1000, $format)
+                    $fontScale = Slot-Field $slot 'FontScale'
+                    $scaledSlotFont = New-Object Drawing.Font $slotFont.FontFamily,([float]($slotFont.SizeInPoints * $fontScale))
+                    try { $measured = $graphics.MeasureString($text, $scaledSlotFont, 1000, $format) }
+                    finally { $scaledSlotFont.Dispose() }
                     $context = "$gpuCount GPU / $($profile.Dpi) DPI / scale $($profile.Scale) / $id / $text"
                     Assert-Display ($measured.Width -le $bounds.Width + 0.2 -and $measured.Height -le $bounds.Height + 0.2) "Clipped: $context"
                     Assert-Display ($bounds.Left -ge 0 -and $bounds.Right -le $bitmap.Width + 0.2) "Outside window: $context"
-                    if ($originalBounds.ContainsKey($boundsKey)) {
-                        Assert-Display ($bounds -eq $originalBounds[$boundsKey]) "Moving slot: $context"
-                    } else { $originalBounds[$boundsKey] = $bounds }
+                    if ($gpuCount -lt 2 -or $id -notlike 'quota.*') {
+                        if ($originalBounds.ContainsKey($boundsKey)) {
+                            Assert-Display ($bounds -eq $originalBounds[$boundsKey]) "Moving slot: $context"
+                        } else { $originalBounds[$boundsKey] = $bounds }
+                    }
                     if ($id -like 'network.*.unit') {
                         Assert-Display ($text -ceq $case.Text.Split(' ')[1]) "Wrong unit: $context"
                         if ($gpuCount -ge 2) {
@@ -175,10 +270,30 @@ foreach ($gpuCount in @(0, 1, 2)) {
                     $unit1 = $byId['gpu1.memory.unit']
                     $temp0 = $byId['gpu0.temperature']
                     $temp1 = $byId['gpu1.temperature']
-                    $cpuMetrics = $byId['cpu.metrics']
-                    $downloadUnit = $byId['network.download.unit']
-                    Assert-Display ((Slot-Field $cpuMetrics 'Bounds').Right -eq (Slot-Field $downloadUnit 'Bounds').Right -and
-                        (Slot-Field $cpuMetrics 'Alignment') -eq 'Far' -and (Slot-Field $downloadUnit 'Alignment') -eq 'Far') 'CPU temperature and download unit are misaligned'
+                    $cpuPercent = $byId['cpu.percent']
+                    $cpuTemperature = $byId['cpu.temperature']
+                    Assert-Display ((Slot-Field $cpuPercent 'Bounds').Left -eq (Slot-Field $byId['ram.label'] 'Bounds').Left -and
+                        (Slot-Field $cpuTemperature 'Bounds').Right -eq (Slot-Field $byId['ram.percent'] 'Bounds').Right) 'CPU and RAM should align at their outer edges'
+                    Assert-Display ((Slot-Field $cpuPercent 'Alignment') -eq 'Near' -and
+                        (Slot-Field $cpuTemperature 'Alignment') -eq 'Far' -and
+                        (Slot-Field $cpuTemperature 'Bounds').Left - (Slot-Field $cpuPercent 'Bounds').Right -ge
+                            4 * $profile.Scale - 0.1) 'Right column should keep space between fields'
+                    Assert-Display (-not $byId.ContainsKey('cpu.label')) 'Dual GPU layout should hide the CPU model'
+                    $quotaLabel = $byId['quota.label']
+                    $quotaPercent = $byId['quota.percent']
+                    $countdown = $byId['quota.countdown']
+                    $upload = $byId['network.upload.value']
+                    $uploadWidth = $graphics.MeasureString((Slot-Field $upload 'Text'), $font, 1000, $format).Width
+                    $uploadLeft = (Slot-Field $upload 'Bounds').Right - $uploadWidth
+                    Assert-Display ((Slot-Field $quotaLabel 'Text') -ceq 'Codex' -and
+                        [Math]::Abs((Slot-Field $quotaLabel 'Bounds').Left - $uploadLeft) -le 1) 'Quota name should align with the upload text'
+                    Assert-Display ([Math]::Abs((Slot-Field $countdown 'Bounds').Right - (Slot-Field $byId['network.download.unit'] 'Bounds').Right) -lt 0.1 -and
+                        (Slot-Field $countdown 'Alignment') -eq 'Far') 'Countdown should align with the download right edge'
+                    $beforePercent = (Slot-Field $quotaPercent 'Bounds').Left - (Slot-Field $quotaLabel 'Bounds').Right
+                    $afterPercent = (Slot-Field $countdown 'Bounds').Left - (Slot-Field $quotaPercent 'Bounds').Right
+                    Assert-Display ((Slot-Field $quotaPercent 'Text').StartsWith('100%') -and
+                        $beforePercent -ge 4 * $profile.Scale - 0.1 -and
+                        [Math]::Abs($beforePercent - $afterPercent) -lt 0.1) 'The gaps on both sides of the quota percentage should match'
                     Assert-Display ((Slot-Field $unit0 'Text') -ceq 'GB' -and (Slot-Field $unit1 'Text') -ceq 'GB' -and
                         (Slot-Field $unit0 'Bounds').X -eq (Slot-Field $unit1 'Bounds').X) 'Dual GPU memory units are misaligned'
                     $celsius = [string][char]0x00B0 + 'C'
@@ -187,6 +302,22 @@ foreach ($gpuCount in @(0, 1, 2)) {
                         (Slot-Field $temp0 'Bounds').Right -eq (Slot-Field $temp1 'Bounds').Right) 'Dual GPU Celsius units are misaligned'
                     Assert-Display ((Slot-Field $byId['gpu0.percent'] 'Text') -ceq '99%' -and
                         $snapshot.Gpus[0].UsagePercent -eq 100) 'GPU display cap did not preserve the actual reading'
+                    $geminiSlots = $buildSlots.Invoke($null, [object[]]@($graphics.PSObject.BaseObject, $bitmap.Size,
+                        $font.PSObject.BaseObject, $cpuFont.PSObject.BaseObject,
+                        $settings.PSObject.BaseObject, $snapshot.PSObject.BaseObject, $geminiSource))
+                    $geminiFields = @{}
+                    foreach ($slot in $geminiSlots) {
+                        $id = Slot-Field $slot 'Id'
+                        if ($id -notlike 'quota.*') { continue }
+                        $geminiFields[$id] = $slot
+                        $fieldFont = New-Object Drawing.Font $font.FontFamily,([float]($font.SizeInPoints * (Slot-Field $slot 'FontScale')))
+                        try { $fieldSize = $graphics.MeasureString((Slot-Field $slot 'Text'), $fieldFont, 1000, $format) }
+                        finally { $fieldFont.Dispose() }
+                        Assert-Display ($fieldSize.Width -le (Slot-Field $slot 'Bounds').Width + 0.2) "Gemini text clipped: $id"
+                    }
+                    Assert-Display ((Slot-Field $geminiFields['quota.label'] 'Text') -ceq 'Gemini' -and
+                        (Slot-Field $geminiFields['quota.percent'] 'Text') -ceq '--%' -and
+                        (Slot-Field $geminiFields['quota.countdown'] 'Text') -ceq '--') 'Gemini must display its own name with unknown quota'
                 } finally {
                     foreach ($gpu in $snapshot.Gpus) {
                         $gpu.MemoryUsedBytes = [System.UInt64](999 * 1073741824L)

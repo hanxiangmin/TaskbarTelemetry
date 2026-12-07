@@ -1,4 +1,4 @@
-TaskbarTelemetry v1.0.3 — Windows 任务栏资源监控
+TaskbarTelemetry v1.0.4 — Windows 任务栏资源监控
 
 使用方法
 1. 右键下载的 ZIP →“全部解压”，不要在压缩包里直接打开 EXE。
@@ -14,6 +14,9 @@ TaskbarTelemetry v1.0.3 — Windows 任务栏资源监控
 额度与硬件
 - CPU、内存与网速不需要登录；NVIDIA GPU 指标需要正常安装显卡驱动。
 - Codex 额度使用你自己的 Codex 登录环境；未登录或无有效快照时不显示额度。
+- Gemini 额度来自已打开并登录的 Antigravity，每分钟刷新，与 Codex 每 5 秒轮换。
+  双卡布局左下显示剩余百分比和重置倒计时，使用“天 / 时 / 分”。
+  尚无有效 Gemini 数据时显示 --%，悬停查看来源；此额度不代表 Gemini 网页或桌面版额度。
 - Kimi 真实额度暂未接入。
 - CPU 温度 / 频率不可用时显示 --，其他指标仍可使用。
   可选官方传感器后端说明：https://github.com/hanxiangmin/TaskbarTelemetry#快速开始

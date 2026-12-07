@@ -15,6 +15,7 @@ namespace TaskbarTelemetry
         public DateTime? UpdatedAtLocal { get; set; }
         public QuotaConnectionState State { get; set; }
         public bool HasConnected { get; set; }
+        public bool ShowWhenUnavailable { get; set; }
         public int FreshForSeconds { get; set; }
         public double? RemainingPercent
         {
@@ -55,6 +56,7 @@ namespace TaskbarTelemetry
                 lastGood = sample;
             ProviderQuotaMetric result = new ProviderQuotaMetric(sample.ProviderId, sample.Name);
             result.Status = sample.Status;
+            result.ShowWhenUnavailable = sample.ShowWhenUnavailable;
             if (lastGood == null) return result;
             result.HasConnected = true;
             result.UpdatedAtLocal = lastGood.UpdatedAtLocal;
@@ -92,7 +94,7 @@ namespace TaskbarTelemetry
             List<ProviderQuotaMetric> available = new List<ProviderQuotaMetric>();
             if (sources != null)
                 foreach (ProviderQuotaMetric source in sources)
-                    if (source != null && source.HasConnected) available.Add(source);
+                    if (source != null && (source.HasConnected || source.ShowWhenUnavailable)) available.Add(source);
             if (available.Count == 0) { selectedId = null; return null; }
             int index = available.FindIndex(delegate(ProviderQuotaMetric item) { return item.ProviderId == selectedId; });
             if (index < 0) { index = 0; nextSwitch = (pauseStarted ?? now).Add(TimeSpan.FromSeconds(5)); }

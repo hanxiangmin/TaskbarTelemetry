@@ -15,8 +15,10 @@ namespace TaskbarTelemetry
         private readonly CodexSessionQuotaCollector codexSessionCollector;
         private readonly ServerChanNotificationService notificationService;
         private readonly KimiQuotaCollector kimiCollector;
+        private readonly GeminiQuotaCollector geminiCollector;
         private readonly QuotaHistory codexHistory = new QuotaHistory();
         private readonly QuotaHistory kimiHistory = new QuotaHistory();
+        private readonly QuotaHistory geminiHistory = new QuotaHistory();
         private readonly string codexMode;
         private readonly object stateLock;
         private readonly ManualResetEvent stopEvent;
@@ -47,6 +49,7 @@ namespace TaskbarTelemetry
                 : null;
             notificationService = new ServerChanNotificationService(settings);
             kimiCollector = new KimiQuotaCollector();
+            geminiCollector = new GeminiQuotaCollector();
         }
 
         public TelemetrySnapshot Latest
@@ -87,6 +90,7 @@ namespace TaskbarTelemetry
             if (codexCollector != null)
                 codexCollector.Start();
             kimiCollector.Start();
+            geminiCollector.Start();
             workerThread.Start();
         }
 
@@ -127,6 +131,7 @@ namespace TaskbarTelemetry
                 codexCollector.Dispose();
             notificationService.Dispose();
             kimiCollector.Dispose();
+            geminiCollector.Dispose();
             cpuTemperatureCollector.Dispose();
             nvmlCollector.Dispose();
             systemCollector.Dispose();
@@ -233,6 +238,7 @@ namespace TaskbarTelemetry
 
             DateTime quotaNow = DateTime.Now;
             snapshot.Quotas.Add(codexHistory.Observe(ProviderQuotaMetric.FromCodex(snapshot.Codex), quotaNow));
+            snapshot.Quotas.Add(geminiHistory.Observe(geminiCollector.Collect(), quotaNow));
             snapshot.Quotas.Add(kimiHistory.Observe(kimiCollector.GetSnapshot(), quotaNow));
 
             try

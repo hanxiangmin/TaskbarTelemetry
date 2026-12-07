@@ -12,6 +12,7 @@ namespace TaskbarTelemetry
         internal string Text;
         internal RectangleF Bounds;
         internal bool CpuFont;
+        internal float FontScale = 1F;
         internal StringAlignment Alignment;
     }
 
@@ -59,7 +60,6 @@ namespace TaskbarTelemetry
             float unitWidth = dual ? memoryUnitWidth : Math.Max(Measure(g, font, "GHz"), memoryUnitWidth + 2);
             float unitGap = dual ? 0 : layoutScale;
             float memoryWidth = numberWidth + unitGap + unitWidth;
-            float cpuWidth = Measure(g, cpuFont, "WW-WWWWWWW", 0);
             float hardwareLabelWidth = dual ? Math.Max(Measure(g, font, settings.Gpu0Alias, 0), Measure(g, font, settings.Gpu1Alias, 0))
                 : Math.Max(Measure(g, font, "CPU"), Measure(g, font, "GPU"));
             float leftInset = (dual ? 4 : 6) * layoutScale;
@@ -75,7 +75,6 @@ namespace TaskbarTelemetry
             float memoryX = labelX + labelWidth + hardwareGap;
             float percentX = memoryX + memoryWidth + hardwareGap;
             float tempX = percentX + percentWidth + hardwareGap;
-            string cpu = CpuModelDetector.ValidateAlias(settings.CpuAlias).PadRight(CpuModelDetector.LabelCharacters);
             string cpuPercent = snapshot == null || snapshot.System == null ? "--%" : TaskbarForm.FormatPercent(snapshot.System.CpuUsagePercent);
             string cpuTemp = Temperature(snapshot == null || snapshot.CpuTemperature == null
                 ? null : snapshot.CpuTemperature.Celsius);
@@ -119,25 +118,14 @@ namespace TaskbarTelemetry
             double? up = snapshot == null || snapshot.System == null ? (double?)null : snapshot.System.UploadBytesPerSecond;
             double? down = snapshot == null || snapshot.System == null ? (double?)null : snapshot.System.DownloadBytesPerSecond;
             bool rateInBytes = settings.NetworkRateInBytes;
+            float quotaLeft = 0;
+            float quotaRight = edges[1] - 3 * layoutScale;
             if (dual)
             {
                 float half = (edges[1] - 2 * gap) / 2;
-                AddNetwork(slots, g, font, "network.upload", "↑", up, rateInBytes, gap, 0, half, rowHeight, gap);
-                float cpuInset = 3 * layoutScale;
-                float downloadRight = edges[1] - cpuInset;
+                quotaLeft = AddNetwork(slots, g, font, "network.upload", "↑", up, rateInBytes, gap, 0, half, rowHeight, gap);
                 AddNetwork(slots, g, font, "network.download", "↓", down, rateInBytes,
-                    gap + half, 0, half, rowHeight, gap, downloadRight);
-                float cpuMetricsX = cpuInset + cpuWidth;
-                float cpuMetricsWidth = Math.Max(1, downloadRight - cpuMetricsX);
-                string cpuMetrics = cpuPercent;
-                if (settings.CpuTemperatureEnabled)
-                {
-                    cpuMetrics = cpuPercent + "\u2002" + cpuTemp;
-                    if (Measure(g, font, cpuMetrics, 0) > cpuMetricsWidth)
-                        cpuMetrics = cpuPercent + "\u2009" + cpuTemp;
-                }
-                Add(slots, "cpu.label", cpu, cpuInset, rowHeight, cpuWidth, rowHeight, true, StringAlignment.Near);
-                Add(slots, "cpu.metrics", cpuMetrics, cpuMetricsX, rowHeight, cpuMetricsWidth, rowHeight, false, StringAlignment.Far);
+                    gap + half, 0, half, rowHeight, gap, quotaRight);
             }
             else
             {
@@ -155,14 +143,63 @@ namespace TaskbarTelemetry
             float extraQuotaSpace = quotaWidth - nameWidth - quotaNameGap - quotaPercentWidth;
             float quotaLabelX = edges[2] + extraQuotaSpace / 2;
             float quotaPercentX = quotaLabelX + nameWidth + quotaNameGap;
-            Add(slots, "ram.label", "内存", quotaLabelX, 0, nameWidth, rowHeight, false, StringAlignment.Far);
-            Add(slots, "ram.percent", snapshot == null || snapshot.System == null ? "--%" : TaskbarForm.FormatPercent(snapshot.System.MemoryUsagePercent),
-                quotaPercentX, 0, quotaPercentWidth, rowHeight, false, StringAlignment.Near);
-            Add(slots, "quota.label", quota == null ? "未连接" : quota.Name, quotaLabelX, rowHeight, nameWidth, rowHeight, false, StringAlignment.Far);
+            float rightGroupWidth = Math.Min(quotaWidth - 8 * layoutScale, 86 * layoutScale);
+            float rightColumnLeft = edges[2] + (quotaWidth - rightGroupWidth) / 2;
+            float rightColumnRight = rightColumnLeft + rightGroupWidth;
+            float rightMinimumGap = 4 * layoutScale;
+            string ramPercent = snapshot == null || snapshot.System == null ? "--%" :
+                TaskbarForm.FormatPercent(snapshot.System.MemoryUsagePercent);
+            float ramLabelWidth = Measure(g, font, "内存", 0);
+            float ramPercentWidth = Measure(g, font, ramPercent, 0);
+            float ramScale = dual ? Math.Min(1, (rightGroupWidth - rightMinimumGap) / (ramLabelWidth + ramPercentWidth)) : 1;
+            Add(slots, "ram.label", "内存", dual ? rightColumnLeft : quotaLabelX, 0,
+                dual ? ramLabelWidth * ramScale : nameWidth, rowHeight, false,
+                dual ? StringAlignment.Near : StringAlignment.Far, ramScale);
+            Add(slots, "ram.percent", ramPercent,
+                dual ? rightColumnRight - ramPercentWidth * ramScale : quotaPercentX, 0,
+                dual ? ramPercentWidth * ramScale : quotaPercentWidth, rowHeight, false,
+                dual ? StringAlignment.Far : StringAlignment.Near, ramScale);
             string quotaPercent = quota == null ? "" : Percent(quota.RemainingPercent);
             if (quota != null && (quota.State == QuotaConnectionState.Stale || quota.State == QuotaConnectionState.Expired))
                 quotaPercent += "·";
-            Add(slots, "quota.percent", quotaPercent, quotaPercentX, rowHeight, quotaPercentWidth, rowHeight, false, StringAlignment.Near);
+            if (dual)
+            {
+                string countdown = quota == null || quota.State == QuotaConnectionState.Expired ? "--" :
+                    ResetCountdown(quota.Primary == null ? null : quota.Primary.ResetsAtLocal, DateTime.Now);
+                string provider = quota == null ? "Codex" : quota.Name;
+                string remaining = quota == null ? "--%" : quotaPercent;
+                float minimumGap = 4 * layoutScale;
+                float providerWidth = Measure(g, font, provider, 0);
+                float remainingWidth = Measure(g, font, remaining, 0);
+                float countdownWidth = Measure(g, font, countdown, 0);
+                float textWidth = providerWidth + remainingWidth + countdownWidth;
+                float availableWidth = quotaRight - quotaLeft;
+                float summaryScale = Math.Min(1, (availableWidth - 2 * minimumGap) / textWidth);
+                providerWidth *= summaryScale;
+                remainingWidth *= summaryScale;
+                countdownWidth *= summaryScale;
+                float fieldGap = (availableWidth - providerWidth - remainingWidth - countdownWidth) / 2;
+                Add(slots, "quota.label", provider, quotaLeft, rowHeight, providerWidth,
+                    rowHeight, false, StringAlignment.Near, summaryScale);
+                Add(slots, "quota.percent", remaining, quotaLeft + providerWidth + fieldGap, rowHeight, remainingWidth,
+                    rowHeight, false, StringAlignment.Center, summaryScale);
+                Add(slots, "quota.countdown", countdown, quotaRight - countdownWidth, rowHeight, countdownWidth,
+                    rowHeight, false, StringAlignment.Far, summaryScale);
+                string cpuTemperature = settings.CpuTemperatureEnabled ? cpuTemp : "";
+                float cpuPercentWidth = Measure(g, font, cpuPercent, 0);
+                float cpuTemperatureWidth = Measure(g, font, cpuTemperature, 0);
+                float cpuScale = Math.Min(1, (rightGroupWidth - rightMinimumGap) / (cpuPercentWidth + cpuTemperatureWidth));
+                Add(slots, "cpu.percent", cpuPercent, rightColumnLeft, rowHeight, cpuPercentWidth * cpuScale,
+                    rowHeight, false, StringAlignment.Near, cpuScale);
+                Add(slots, "cpu.temperature", cpuTemperature,
+                    rightColumnRight - cpuTemperatureWidth * cpuScale, rowHeight, cpuTemperatureWidth * cpuScale,
+                    rowHeight, false, StringAlignment.Far, cpuScale);
+            }
+            else
+            {
+                Add(slots, "quota.label", quota == null ? "未连接" : quota.Name, quotaLabelX, rowHeight, nameWidth, rowHeight, false, StringAlignment.Far);
+                Add(slots, "quota.percent", quotaPercent, quotaPercentX, rowHeight, quotaPercentWidth, rowHeight, false, StringAlignment.Near);
+            }
             return slots;
         }
 
@@ -182,7 +219,15 @@ namespace TaskbarTelemetry
                     format.Alignment = slot.Alignment;
                     GraphicsState state = g.Save();
                     g.SetClip(slot.Bounds, CombineMode.Intersect);
-                    g.DrawString(slot.Text, slot.CpuFont ? cpuFont : font, brush, slot.Bounds, format);
+                    Font slotFont = slot.CpuFont ? cpuFont : font;
+                    if (slot.FontScale < 1)
+                    {
+                        using (Font scaledFont = new Font(slotFont.FontFamily, slotFont.SizeInPoints * slot.FontScale,
+                            slotFont.Style, GraphicsUnit.Point))
+                            g.DrawString(slot.Text, scaledFont, brush, slot.Bounds, format);
+                    }
+                    else
+                        g.DrawString(slot.Text, slotFont, brush, slot.Bounds, format);
                     g.Restore(state);
                 }
                 bool dual = GpuTopology.Devices(snapshot == null ? null : snapshot.Gpus).Count >= 2;
@@ -197,7 +242,7 @@ namespace TaskbarTelemetry
             using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
             { format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces; return (float)Math.Ceiling(g.MeasureString(text, font, 1000, format).Width) + padding; }
         }
-        private static void AddNetwork(List<RenderSlot> slots, Graphics g, Font font, string id,
+        private static float AddNetwork(List<RenderSlot> slots, Graphics g, Font font, string id,
             string arrow, double? bytes, bool rateInBytes, float x, float y, float width, float height, float gap,
             float? rightEdge = null)
         {
@@ -213,15 +258,30 @@ namespace TaskbarTelemetry
             float start = rightEdge.HasValue ? rightEdge.Value - contentWidth : x + (width - contentWidth) / 2;
             string rate = Rate(bytes, rateInBytes);
             int separator = rate.LastIndexOf(' ');
-            Add(slots, id + ".value", arrow + arrowGap + rate.Substring(0, separator),
+            string value = arrow + arrowGap + rate.Substring(0, separator);
+            Add(slots, id + ".value", value,
                 start, y, numberWidth, height, false, StringAlignment.Far);
             float unitX = start + numberWidth + gap;
             Add(slots, id + ".unit", rate.Substring(separator + 1), unitX,
                 y, unitWidth, height, false, rightEdge.HasValue ? StringAlignment.Far : StringAlignment.Near);
+            return Math.Max(0, start + numberWidth - Measure(g, font, value, 0));
         }
-        private static void Add(List<RenderSlot> slots, string id, string text, float x, float y, float w, float h, bool cpu, StringAlignment alignment)
+        private static void Add(List<RenderSlot> slots, string id, string text, float x, float y, float w, float h, bool cpu,
+            StringAlignment alignment, float fontScale = 1F)
         {
-            slots.Add(new RenderSlot { Id = id, Text = text, Bounds = new RectangleF(x, y, w, h), CpuFont = cpu, Alignment = alignment });
+            slots.Add(new RenderSlot { Id = id, Text = text, Bounds = new RectangleF(x, y, w, h), CpuFont = cpu,
+                Alignment = alignment, FontScale = fontScale });
+        }
+        internal static string ResetCountdown(DateTime? resetsAtLocal, DateTime now)
+        {
+            if (!resetsAtLocal.HasValue) return "--";
+            TimeSpan remaining = resetsAtLocal.Value.ToUniversalTime() - now.ToUniversalTime();
+            if (remaining <= TimeSpan.Zero) return "待刷新";
+            if (remaining.TotalDays > 1)
+                return ((int)remaining.TotalDays).ToString(CultureInfo.InvariantCulture) + "天" +
+                    remaining.Hours.ToString(CultureInfo.InvariantCulture) + "时";
+            return ((int)remaining.TotalHours).ToString(CultureInfo.InvariantCulture) + "时" +
+                remaining.Minutes.ToString(CultureInfo.InvariantCulture) + "分";
         }
         private static string Percent(double? value) { return value.HasValue ? TaskbarForm.FormatPercent(value.Value) : "--%"; }
         private static string Temperature(double? value)

@@ -228,7 +228,12 @@ namespace TaskbarTelemetry
                         List<RenderSlot> a = TaskbarRenderer.BuildSlots(g, size, font, cpuFont, settings, small, small.Quotas[0]);
                         List<RenderSlot> b = TaskbarRenderer.BuildSlots(g, size, font, cpuFont, settings, large, large.Quotas[1]);
                         bool stable = a.Count == b.Count;
-                        for (int i = 0; stable && i < a.Count; i++) stable &= a[i].Id == b[i].Id && a[i].Bounds == b[i].Bounds;
+                        for (int i = 0; stable && i < a.Count; i++)
+                        {
+                            bool contentAligned = gpuCount >= 2 && (a[i].Id.StartsWith("quota.", StringComparison.Ordinal) ||
+                                a[i].Id.StartsWith("ram.", StringComparison.Ordinal) || a[i].Id.StartsWith("cpu.", StringComparison.Ordinal));
+                            stable &= a[i].Id == b[i].Id && (contentAligned || a[i].Bounds == b[i].Bounds);
+                        }
                         Check("fixed slots " + gpuCount + " GPU / DPI " + dpi, stable);
                         Check("text fits " + gpuCount + " GPU / DPI " + dpi, Fits(g, b, font, cpuFont, size));
                         float[] edges = TaskbarRenderer.ColumnEdges(size.Width, gpuCount >= 2);
@@ -245,7 +250,7 @@ namespace TaskbarTelemetry
                                     slot.Bounds.Right <= edges[2] - (gpuCount >= 2 ? 7 : 5) * scale + 0.1F);
                         }
                         Check("CPU label matches layout", gpuCount >= 2 ?
-                            Slot(b, "cpu.label").Text.TrimEnd() == "R9-9950X3D" && Slot(b, "cpu.label").CpuFont :
+                            Slot(b, "cpu.label") == null :
                             Slot(b, "cpu.label").Text == "CPU" && !Slot(b, "cpu.label").CpuFont &&
                             Slot(b, "cpu.label").Alignment == StringAlignment.Near);
                         if (gpuCount < 2)
@@ -263,11 +268,29 @@ namespace TaskbarTelemetry
                         }
                         if (gpuCount >= 2)
                         {
-                            RenderSlot cpuMetrics = Slot(b, "cpu.metrics");
-                            Check("CPU keeps 100% and shows Celsius", cpuMetrics.Text.StartsWith("100%", StringComparison.Ordinal) &&
-                                cpuMetrics.Text.EndsWith("100°C", StringComparison.Ordinal));
-                            Check("CPU temperature and download unit align", cpuMetrics.Alignment == StringAlignment.Far &&
-                                cpuMetrics.Bounds.Right == Slot(b, "network.download.unit").Bounds.Right);
+                            Check("CPU keeps 100% and shows Celsius", Slot(b, "cpu.percent").Text == "100%" &&
+                                Slot(b, "cpu.temperature").Text == "100°C");
+                            Check("CPU and RAM align at outer edges", Slot(b, "cpu.percent").Bounds.Left ==
+                                Slot(b, "ram.label").Bounds.Left && Slot(b, "cpu.temperature").Bounds.Right ==
+                                Slot(b, "ram.percent").Bounds.Right);
+                            RenderSlot upload = Slot(b, "network.upload.value");
+                            RenderSlot quotaLabel = Slot(b, "quota.label");
+                            RenderSlot quotaPercent = Slot(b, "quota.percent");
+                            RenderSlot countdown = Slot(b, "quota.countdown");
+                            using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
+                            {
+                                float uploadStart = upload.Bounds.Right - g.MeasureString(upload.Text, font, 1000, format).Width;
+                                Check("Quota name lines up with upload text", quotaLabel.Alignment == StringAlignment.Near &&
+                                    Math.Abs(quotaLabel.Bounds.Left - uploadStart) <= 1F);
+                            }
+                            Check("Quota countdown lines up with download on the right",
+                                countdown.Bounds.Right == Slot(b, "network.download.unit").Bounds.Right &&
+                                countdown.Alignment == StringAlignment.Far);
+                            float beforePercent = quotaPercent.Bounds.Left - quotaLabel.Bounds.Right;
+                            float afterPercent = countdown.Bounds.Left - quotaPercent.Bounds.Right;
+                            Check("Quota fields have equal spacing",
+                                quotaPercent.Alignment == StringAlignment.Center &&
+                                beforePercent >= 4 * scale - 0.1F && Math.Abs(beforePercent - afterPercent) < 0.1F);
                             Check("dual GPU memory units align", Slot(b, "gpu0.memory.unit").Bounds.Left ==
                                 Slot(b, "gpu1.memory.unit").Bounds.Left);
                             Check("dual GPU Celsius units align", Slot(b, "gpu0.temperature").Bounds.Right ==
@@ -363,11 +386,20 @@ namespace TaskbarTelemetry
                 {
                     List<RenderSlot> slots = TaskbarRenderer.BuildSlots(g, bitmap.Size, font, cpuFont, settings, snapshot, choice);
                     Check("missing sensors/source/stale fits", Fits(g, slots, font, cpuFont, bitmap.Size));
-                    RenderSlot labelSlot = Slot(slots, "quota.label"), percentSlot = Slot(slots, "quota.percent");
-                    if (label.HasValue) Check("quota names/numbers remain in place", labelSlot.Bounds == label.Value && percentSlot.Bounds == percent.Value);
+                    RenderSlot labelSlot = Slot(slots, "quota.label");
+                    RenderSlot percentSlot = Slot(slots, "quota.percent");
+                    if (label.HasValue)
+                        Check("quota anchors remain in place", gpuCount >= 2 ?
+                            labelSlot.Bounds.Left == label.Value.Left &&
+                                Slot(slots, "quota.countdown").Bounds.Right == Slot(slots, "network.download.unit").Bounds.Right :
+                            labelSlot.Bounds == label.Value && percentSlot.Bounds == percent.Value);
                     label = labelSlot.Bounds; percent = percentSlot.Bounds;
-                    if (choice == null) Check("disconnected visible text", labelSlot.Text == "未连接" && percentSlot.Text == "");
-                    if (choice != null && choice.State == QuotaConnectionState.Expired) Check("expired visible text", percentSlot.Text == "--%·");
+                    if (choice == null) Check("disconnected visible text", gpuCount >= 2 ?
+                        labelSlot.Text == "Codex" && percentSlot.Text == "--%" && Slot(slots, "quota.countdown").Text == "--" :
+                        labelSlot.Text == "未连接" && percentSlot.Text == "");
+                    if (choice != null && choice.State == QuotaConnectionState.Expired)
+                        Check("expired visible text", percentSlot.Text == "--%·" &&
+                            (gpuCount < 2 || Slot(slots, "quota.countdown").Text == "--"));
                 }
             }
             foreach (int gpuCount in new int[] { 0, 1, 2 })
@@ -395,7 +427,11 @@ namespace TaskbarTelemetry
                 format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
                 foreach (RenderSlot slot in slots)
                 {
-                    SizeF measured = g.MeasureString(slot.Text, slot.CpuFont ? cpuFont : font, 1000, format);
+                    Font baseFont = slot.CpuFont ? cpuFont : font;
+                    SizeF measured;
+                    using (Font slotFont = new Font(baseFont.FontFamily, baseFont.SizeInPoints * slot.FontScale,
+                        baseFont.Style, GraphicsUnit.Point))
+                        measured = g.MeasureString(slot.Text, slotFont, 1000, format);
                     if (measured.Width > slot.Bounds.Width + 0.2 || measured.Height > slot.Bounds.Height + 0.2 ||
                         slot.Bounds.Left < 0 || slot.Bounds.Right > size.Width + 0.2)
                     { Console.WriteLine("CLIP {0}: measured={1} bounds={2}", slot.Id, measured, slot.Bounds); ok = false; }

@@ -51,7 +51,8 @@ namespace TaskbarTelemetry
             Bitmap bitmap = new Bitmap(width, (int)Math.Round(40 * dpi / 96), PixelFormat.Format32bppArgb);
             bitmap.SetResolution(dpi, dpi);
             TelemetrySnapshot snapshot = new TelemetrySnapshot();
-            snapshot.CapturedAtLocal = new DateTime(2026, 1, 1, 12, 0, 0);
+            // Keep the demonstration reset window in the future for countdown rendering.
+            snapshot.CapturedAtLocal = DateTime.Now;
             snapshot.System.UploadBytesPerSecond = .16 * 125000;
             snapshot.System.DownloadBytesPerSecond = 12.16 * 125000;
             snapshot.System.CpuUsagePercent = 24;

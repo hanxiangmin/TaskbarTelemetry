@@ -2,13 +2,13 @@
 
 <img src="docs/screenshots/hero.png" alt="TaskbarTelemetry — 算力与 AI 额度，一眼看见。单卡与双卡任务栏布局演示" width="100%" />
 
-# TaskbarTelemetry · Windows 任务栏监控与 Codex 额度监控
+# TaskbarTelemetry · Windows 任务栏监控与 Codex / Gemini 额度监控
 
 **算力与 AI 额度，一眼看见。**
 
-把 CPU、GPU、内存、网速和 Codex 剩余额度，放进 Windows 任务栏的两行里。
+把 CPU、GPU、内存、网速和 Codex / Gemini 剩余额度，放进 Windows 任务栏的两行里。
 
-An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU utilization, VRAM, temperatures, RAM, network speed and **Codex usage quota**. Adaptive single / dual GPU layouts, built with C# and WinForms.
+An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU utilization, VRAM, temperatures, RAM, network speed and **Codex / Gemini usage quotas**. Adaptive single / dual GPU layouts, built with C# and WinForms.
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square)](#快速开始)
 [![NVIDIA](https://img.shields.io/badge/NVIDIA-1%20%2F%202%20GPUs-76B900?style=flat-square&logo=nvidia&logoColor=white)](#两种布局自动适配)
@@ -16,13 +16,13 @@ An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU util
 [![MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/hanxiangmin/TaskbarTelemetry?style=flat-square)](https://github.com/hanxiangmin/TaskbarTelemetry/releases/latest)
 
-### [⬇ 下载 v1.0.3 Windows x64 便携版 · 解压即用](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.3/TaskbarTelemetry-v1.0.3-windows-x64.zip)
+### [⬇ 下载 v1.0.4 Windows x64 便携版 · 解压即用](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.4/TaskbarTelemetry-v1.0.4-windows-x64.zip)
 
 [快速开始](#快速开始) · [界面预览](#两种布局自动适配) · [配置手册](docs/GUIDE.md) · [参与开发](CONTRIBUTING.md) · [反馈问题](https://github.com/hanxiangmin/TaskbarTelemetry/issues)
 
 </div>
 
-> **v1.0.3** 拉开双卡布局中的 CPU 占用率与温度间距，CPU 温度右端与上方下载单位对齐。[查看更新说明](docs/releases/v1.0.3.md)。
+> **v1.0.4** 接入 Antigravity 中 Gemini 的真实额度与重置倒计时，和 Codex 每 5 秒轮换；双卡布局左下显示额度、右下显示 CPU。[查看更新说明](docs/releases/v1.0.4.md)。
 
 ## 少切一次窗口，多看一眼状态
 
@@ -33,7 +33,7 @@ An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU util
 | 一眼看见 | 有什么用 |
 | :--- | :--- |
 | **CPU / GPU / 内存** | 同时看占用、显存和温度；单卡布局还展示 CPU 核心频率。传感器不可用时明确显示缺失。 |
-| **Codex 剩余额度** | 直接显示套餐窗口的剩余百分比；悬停查看窗口、重置时间、更新时间与数据来源。 |
+| **Codex / Gemini 剩余额度** | 显示真实剩余百分比，每 5 秒轮换；双卡布局同时显示重置倒计时，悬停查看模型、更新时间与来源。 |
 | **单卡 / 双卡自动适配** | 按真实 NVIDIA 设备数量选择布局。单卡更紧凑，双卡上下独立显示。 |
 | **双向实时网速** | 上传、下载分别显示。默认使用 Mb/s，可通过 `network.rateUnit=bytes` 切换到 MB/s。 |
 | **嵌入任务栏** | 使用任务栏子窗口，不是桌面级置顶悬浮窗；不额外占用 Alt+Tab 位置。 |
@@ -43,9 +43,9 @@ An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU util
 
 ### 双 GPU：两张卡，各看各的
 
-![双 GPU 深色布局：左侧网速与 CPU，中间 GPU0 和 GPU1，右侧内存与 Codex](docs/screenshots/dual-dark.png)
+![双 GPU 深色布局：左侧网速与额度倒计时，中间 GPU0 和 GPU1，右侧内存与 CPU](docs/screenshots/dual-dark.png)
 
-左侧是网速和 CPU；中间两行分别显示 GPU0 / GPU1 的**显存、占用、温度**；右侧固定显示内存和 AI 额度。当前源码默认宽度 **520 个物理像素**，中间列两端保留分隔线留白。
+左侧上方是网速，下方是 **AI 剩余额度与重置倒计时**；中间两行分别显示 GPU0 / GPU1 的**显存、占用、温度**；右侧上方显示内存，下方显示 CPU 占用与温度。当前源码默认宽度 **520 个物理像素**，两行内容保持外侧对齐。
 
 ### 单 GPU：更短，更紧凑
 
@@ -68,7 +68,7 @@ An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU util
 
 ### 下载后直接运行
 
-1. 下载 [**TaskbarTelemetry-v1.0.3-windows-x64.zip**](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.3/TaskbarTelemetry-v1.0.3-windows-x64.zip)。
+1. 下载 [**TaskbarTelemetry-v1.0.4-windows-x64.zip**](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.4/TaskbarTelemetry-v1.0.4-windows-x64.zip)。
 2. 右键 ZIP → **全部解压**，保留整个 `TaskbarTelemetry` 文件夹。
 3. 双击 **TaskbarTelemetry.exe**，由你确认 Windows 管理员提示。小工具会出现在任务栏系统托盘左侧，自动识别单卡 / 双卡。
 
@@ -102,12 +102,15 @@ cd TaskbarTelemetry
 | 来源 | 当前状态 | 显示口径 |
 | :--- | :--- | :--- |
 | **Codex** | 已接入 | 通用套餐额度主窗口的剩余百分比；官方 app-server 优先，本地近期额度快照可回退。 |
+| **Gemini（Antigravity）** | 已接入 | Antigravity 本机状态接口返回的 Gemini 模型剩余百分比和重置倒计时，每 60 秒刷新；需打开并登录 Antigravity。 |
 | **Kimi** | **待接入 / 尚未完成真实额度验证** | 目前只发现客户端，不展示未经验证的额度。安装或登录 Kimi Code 不等于工具已接通。 |
 | 其他供应商 | 欢迎贡献适配器 | 必须提供真实套餐额度来源，不能拿会话 token 数、API 余额或钱包金额替代。 |
 
-多来源展示框架已具备 **5 秒原位轮换、悬停暂停、过期提示**。只有真正取得有效额度的来源才参与轮换；没有来源时显示“未连接”。旧数值最多保留 5 分钟，失效后显示 `--%`，不会猜成 `100%`。
+多来源展示框架已具备 **5 秒原位轮换、悬停暂停、过期提示**。Gemini 已安装但尚未取得有效额度时显示 `--%` 和 `--`；其他未连接来源保持隐藏。旧数值最多保留 5 分钟，失效后显示 `--%`，不会猜成 `100%`。多个 Gemini 模型额度不同时，显示最低剩余额度，悬停可核对模型与来源；这是 Antigravity 的模型额度，不代表 Gemini 网页或桌面应用的额度。
 
-**注意：硬件每秒刷新不代表缓存额度是服务器实时值。** 当前源码将 Codex 主动查询设为每 60 秒、本地额度事件扫描设为每 1 秒；自动定位已安装的原生 Codex CLI，避免管理员启动时缺少终端 PATH 而只能读旧日志。额度窗口、来源、查询失败原因和更新时间可以在悬停提示中核对。当前通知只处理 Codex，不会自动向手机推送 Kimi 数据。
+Antigravity 的同组 Gemini 模型可以共享额度，High / XHigh 推理档位不一定各有独立份额；剩余百分比与重置时间以接口返回为准，参见 [官方额度说明](https://antigravity.google/docs/cli/commands/usage/)。
+
+**注意：硬件每秒刷新不代表缓存额度是服务器实时值。** 当前源码将 Codex 主动查询设为每 60 秒、本地额度事件扫描设为每 1 秒；自动定位已安装的原生 Codex CLI，避免管理员启动时缺少终端 PATH 而只能读旧日志。额度窗口、来源、查询失败原因和更新时间可以在悬停提示中核对。当前通知只处理 Codex，不会自动向手机推送 Gemini 或 Kimi 数据。
 
 ## 按你的习惯调整
 
@@ -132,7 +135,7 @@ thresholdPercent=10
 dailyRequestLimit=5
 ```
 
-双卡 CPU 型号会自动缩写为 `i9-10980XE`、`R9-9950X3D`、`U9-285K` 等固定宽度标签；无法可靠缩写时显示 `CPU`，完整名称保留在提示中。
+双卡任务栏不显示 CPU 型号，以便为额度倒计时留出空间；完整硬件名称保留在悬停提示中。
 
 ## 隐私与兼容性
 
