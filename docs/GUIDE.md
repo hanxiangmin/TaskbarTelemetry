@@ -4,6 +4,8 @@
 
 ## 显示内容
 
+悬停提示保留 CPU / GPU 读数、内存、网卡和额度来源，最长行按 CPU 型号行的宽度控制。正常状态的 `OK`、底层标识和重复刷新说明不再占行；未连接的 Kimi、关闭的通知隐藏，异常和旧数据仍有明确提示。
+
 首版适配 1 / 2 块 NVIDIA 显卡；没有 NVIDIA 也能运行，其余指标不受影响。单卡采用更短的紧凑布局，双卡保留原有宽度。
 
 ![单卡与双卡布局](screenshots/layout-overview.png)
@@ -137,7 +139,7 @@ app-server 模式下，认证和联网由官方 Codex 子进程负责；TaskbarT
 ## 多来源额度与 Gemini / Kimi
 
 - Codex 与检测到的 Gemini / Antigravity 每 5 秒原位轮换，悬停暂停，离开后继续。
-- Gemini 显示 Antigravity 客户端中 Gemini 模型的剩余额度和重置倒计时。独立后台线程每 60 秒读取一次本机状态接口。多个 Gemini 模型额度不同时，显示最低剩余额度，并在悬停提示中注明模型。
+- Gemini 显示 Antigravity 中 Gemini 模型组的**周额度**与周重置倒计时。后台每 60 秒查询本机 `RetrieveUserQuotaSummary` 接口，只接受明确标记为 `window=weekly` 的 Gemini 分组，不使用 5 小时窗口代替。缺少周数据时显示不可用；服务端没有返回重置时间时保持未知。
 - Antigravity 同组 Gemini 模型可能共享额度，各推理档位不一定有独立份额。模型与重置时间以服务端响应为准，不因模型名称含 High / XHigh 就另造一份百分比。参见 [官方模型额度说明](https://antigravity.google/docs/cli/commands/usage/)。
 - 请打开并登录 Antigravity。程序从当前用户的 `.gemini/antigravity/daemon/hub_*.json` 发现运行中的本机服务，验证进程路径后发起只读状态查询。连接令牌只在内存中用于该本机请求，响应仅保留模型名、额度与重置时间。TLS 自签名证书例外仅作用于该回环请求。
 - 尚未读到有效数据时显示 `--%` 与 `--`。读到的是 Antigravity 的模型额度，来源在悬停提示中标明。
@@ -200,7 +202,7 @@ SendKey 不会写入 INI 或日志；应用使用 Windows 当前用户数据保�
 
 运行 `./package-release.ps1`：先构建和测试，再用明确的文件清单生成源码 ZIP、运行包 ZIP 和 SHA-256 清单。只打包默认配置、源码、构建脚本、许可、兼容性文档及演示截图；不包含本机运行状态、密钥、用户路径、Git 历史或开发产物。
 
-兼容边界与尚未完成的真实环境验收见 [兼容性说明](COMPATIBILITY.md) 和 [验收记录](VALIDATION.md)。便携发布包由 `package-portable.ps1 -Version 1.0.4 -AcknowledgeIncompleteDesktopValidation` 从干净 Git 提交构建，并验证依赖哈希、默认配置和 ZIP 完整性。独立网速与排版检查在 CI 中执行，结果以相应提交的 Actions 记录为准。
+兼容边界与尚未完成的真实环境验收见 [兼容性说明](COMPATIBILITY.md) 和 [验收记录](VALIDATION.md)。便携发布包由 `package-portable.ps1 -Version 1.0.5 -AcknowledgeIncompleteDesktopValidation` 从干净 Git 提交构建，并验证依赖哈希、默认配置和 ZIP 完整性。独立网速与排版检查在 CI 中执行，结果以相应提交的 Actions 记录为准。
 
 ## 许可证
 

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][string]$OutputDirectory
@@ -58,30 +58,57 @@ $geminiSample = $geminiCollector.GetType().GetMethod('Collect', $instanceFlags).
 Assert-Display ($geminiSample.ProviderId -eq 'gemini' -and $null -eq $geminiSample.RemainingPercent) 'Gemini discovery must not manufacture quota readings'
 $geminiCollector.Dispose()
 
+$locator = $assembly.GetType('TaskbarTelemetry.CodexExecutableLocator', $true)
+$isAlias = $locator.GetMethod('IsAppExecutionAliasDirectory', $staticFlags)
+[string]$aliasDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\WindowsApps'
+Assert-Display ($isAlias.Invoke($null, [object[]]@($aliasDirectory))) 'Windows execution aliases must stay excluded'
+Assert-Display (-not $isAlias.Invoke($null, [object[]]@('C:\Program Files\WindowsApps\OpenAI.Codex_1.2.3.0_x64__example\app\resources'))) 'The packaged native CLI must not be excluded with GUI aliases'
+
 if ($PSEdition -eq 'Desktop') {
     $antigravity = $assembly.GetType('TaskbarTelemetry.AntigravityQuotaSource', $true)
-    $parseGeminiStatus = $antigravity.GetMethod('ParseStatus', $staticFlags)
+    $parseGeminiStatus = $antigravity.GetMethod('ParseSummary', $staticFlags)
     $quotaNow = [DateTime]::Now
-    $resetAt = $quotaNow.AddHours(3).ToUniversalTime().ToString('o')
+    $resetAt = $quotaNow.AddDays(4).ToUniversalTime().ToString('o')
     [string]$geminiFixture = @{
-        userStatus = @{ cascadeModelConfigData = @{ clientModelConfigs = @(
-            @{ label = 'Claude demo'; quotaInfo = @{ remainingFraction = 0.0; resetTime = $resetAt } },
-            @{ label = 'Gemini demo high'; quotaInfo = @{ remainingFraction = 0.985504; resetTime = $resetAt } },
-            @{ label = 'Gemini demo low'; quotaInfo = @{ remainingFraction = 0.75; resetTime = $resetAt } }
-        ) } }
+        response = @{ groups = @(
+            @{ displayName = 'Claude and GPT models'; buckets = @(
+                @{ window = 'weekly'; remainingFraction = 0.0; resetTime = $resetAt }
+            ) },
+            @{ displayName = 'Gemini Models'; buckets = @(
+                @{ window = '5h'; remainingFraction = 0.1; resetTime = $quotaNow.AddHours(3).ToUniversalTime().ToString('o') },
+                @{ window = 'weekly'; remainingFraction = 0.75; resetTime = $resetAt }
+            ) }
+        ) }
     } | ConvertTo-Json -Depth 8 -Compress
     $parsedGemini = $parseGeminiStatus.Invoke($null, [object[]]@($geminiFixture, $quotaNow))
     Assert-Display ([Math]::Abs($parsedGemini.RemainingPercent - 75) -lt 0.00001 -and
-        $parsedGemini.Primary.Name -eq 'Gemini demo low') 'Gemini must use the lowest Gemini quota and exclude third-party models'
-    Assert-Display ($parsedGemini.Primary.ResetsAtLocal.ToUniversalTime() -eq $quotaNow.AddHours(3).ToUniversalTime()) 'Gemini reset time conversion failed'
+        $parsedGemini.Primary.WindowDurationMinutes -eq 10080 -and
+        $parsedGemini.Primary.Name -eq 'Gemini Models 周额度') 'Gemini must use only its weekly bucket and exclude five-hour and third-party quotas'
+    Assert-Display ($parsedGemini.Primary.ResetsAtLocal.ToUniversalTime() -eq $quotaNow.AddDays(4).ToUniversalTime()) 'Gemini weekly reset time conversion failed'
+    foreach ($invalidWindow in @('5h', 'daily', '')) {
+        [string]$fixture = @{ response = @{ groups = @(
+            @{ displayName = 'Gemini Models'; buckets = @(
+                @{ window = $invalidWindow; remainingFraction = 0.75; resetTime = $resetAt }
+            ) }
+        ) } } | ConvertTo-Json -Depth 8 -Compress
+        $parsed = $parseGeminiStatus.Invoke($null, [object[]]@($fixture, $quotaNow))
+        Assert-Display ($null -eq $parsed.RemainingPercent) 'A nonweekly window must never substitute for Gemini weekly quota'
+    }
+    [string]$unusedFixture = @{ response = @{ groups = @(
+        @{ displayName = 'Gemini Models'; buckets = @(@{ window = 'weekly'; remainingFraction = 1.0 }) }
+    ) } } | ConvertTo-Json -Depth 8 -Compress
+    $unused = $parseGeminiStatus.Invoke($null, [object[]]@($unusedFixture, $quotaNow))
+    Assert-Display ($unused.RemainingPercent -eq 100 -and $null -eq $unused.Primary.ResetsAtLocal) 'An omitted reset time must stay unknown instead of being invented'
     foreach ($fractionCase in @(
         @{ Fraction = 0.0; Expected = 0 }, @{ Fraction = 1.0; Expected = 100 },
         @{ Fraction = -0.1; Expected = $null }, @{ Fraction = 1.1; Expected = $null },
         @{ Fraction = 'NaN'; Expected = $null }, @{ Fraction = $null; Expected = $null }
     )) {
-        [string]$fixture = @{ userStatus = @{ cascadeModelConfigData = @{ clientModelConfigs = @(
-            @{ label = 'Gemini demo'; quotaInfo = @{ remainingFraction = $fractionCase.Fraction; resetTime = $resetAt } }
-        ) } } } | ConvertTo-Json -Depth 8 -Compress
+        [string]$fixture = @{ response = @{ groups = @(
+            @{ displayName = 'Gemini Models'; buckets = @(
+                @{ window = 'weekly'; remainingFraction = $fractionCase.Fraction; resetTime = $resetAt }
+            ) }
+        ) } } | ConvertTo-Json -Depth 8 -Compress
         $parsed = $parseGeminiStatus.Invoke($null, [object[]]@($fixture, $quotaNow))
         Assert-Display ($parsed.RemainingPercent -eq $fractionCase.Expected) 'Gemini quota boundary or invalid value failed'
     }

@@ -11,7 +11,7 @@ namespace TaskbarTelemetry
 {
     internal static class AntigravityQuotaSource
     {
-        private const string StatusPath = "/exa.language_server_pb.LanguageServerService/GetUserStatus";
+        private const string SummaryPath = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
         private const int MaximumResponseCharacters = 2 * 1024 * 1024;
 
         internal static ProviderQuotaMetric Unavailable(string status)
@@ -59,8 +59,8 @@ namespace TaskbarTelemetry
                         string.IsNullOrWhiteSpace(tokenValue as string) || !IsAntigravityProcess(processId))
                         continue;
 
-                    string json = ReadStatus(port, (string)tokenValue);
-                    ProviderQuotaMetric result = ParseStatus(json, DateTime.Now);
+                    string json = ReadSummary(port, (string)tokenValue);
+                    ProviderQuotaMetric result = ParseSummary(json, DateTime.Now);
                     if (result.Primary != null) return result;
                     status = result.Status;
                 }
@@ -94,12 +94,12 @@ namespace TaskbarTelemetry
             catch (System.ComponentModel.Win32Exception) { return false; }
         }
 
-        private static string ReadStatus(int port, string csrfToken)
+        private static string ReadSummary(int port, string csrfToken)
         {
             // The official desktop client trusts this loopback service's self-signed
             // certificate. Keep the exception on this request, with redirects and proxies disabled.
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://127.0.0.1:" +
-                port.ToString(CultureInfo.InvariantCulture) + StatusPath);
+                port.ToString(CultureInfo.InvariantCulture) + SummaryPath);
             request.Proxy = null;
             request.AllowAutoRedirect = false;
             request.ServerCertificateValidationCallback = delegate { return true; };
@@ -128,52 +128,64 @@ namespace TaskbarTelemetry
             }
         }
 
-        internal static ProviderQuotaMetric ParseStatus(string json, DateTime now)
+        internal static ProviderQuotaMetric ParseSummary(string json, DateTime now)
         {
             JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = MaximumResponseCharacters };
             Dictionary<string, object> root = serializer.DeserializeObject(json) as Dictionary<string, object>;
-            Dictionary<string, object> user = ObjectAt(root, "userStatus");
-            Dictionary<string, object> models = ObjectAt(user, "cascadeModelConfigData");
-            object entriesValue;
-            object[] entries = models != null && models.TryGetValue("clientModelConfigs", out entriesValue)
-                ? entriesValue as object[] : null;
-            ProviderQuotaMetric result = Unavailable("Antigravity 尚未返回有效的 Gemini 额度与重置时间");
-            if (entries == null) return result;
-            foreach (object entry in entries)
+            Dictionary<string, object> response = ObjectAt(root, "response");
+            object groupsValue;
+            object[] groups = response != null && response.TryGetValue("groups", out groupsValue)
+                ? groupsValue as object[] : null;
+            ProviderQuotaMetric result = Unavailable("Antigravity 尚未返回有效的 Gemini 周额度；不使用 5 小时额度代替");
+            if (groups == null) return result;
+            foreach (object entry in groups)
             {
-                Dictionary<string, object> model = entry as Dictionary<string, object>;
-                object labelValue, fractionValue, resetValue;
-                if (model == null || !model.TryGetValue("label", out labelValue)) continue;
+                Dictionary<string, object> group = entry as Dictionary<string, object>;
+                object labelValue, bucketsValue;
+                if (group == null || !group.TryGetValue("displayName", out labelValue)) continue;
                 string label = labelValue as string;
-                Dictionary<string, object> quota = ObjectAt(model, "quotaInfo");
-                if (label == null || !label.StartsWith("Gemini ", StringComparison.OrdinalIgnoreCase) ||
-                    quota == null || !quota.TryGetValue("remainingFraction", out fractionValue) || fractionValue == null ||
-                    !quota.TryGetValue("resetTime", out resetValue)) continue;
-                double fraction;
-                DateTimeOffset resetsAt;
-                if (!double.TryParse(Convert.ToString(fractionValue, CultureInfo.InvariantCulture), NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out fraction) ||
-                    double.IsNaN(fraction) || double.IsInfinity(fraction) || fraction < 0 || fraction > 1 ||
-                    !DateTimeOffset.TryParse(resetValue as string, CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out resetsAt) ||
-                    resetsAt.UtcDateTime <= now.ToUniversalTime()) continue;
-                QuotaWindowMetric window = new QuotaWindowMetric
+                if (label == null || !(label.Equals("Gemini", StringComparison.OrdinalIgnoreCase) ||
+                    label.StartsWith("Gemini ", StringComparison.OrdinalIgnoreCase))) continue;
+                object[] buckets = group.TryGetValue("buckets", out bucketsValue) ? bucketsValue as object[] : null;
+                if (buckets == null) continue;
+                foreach (object bucketValue in buckets)
                 {
-                    Name = label,
-                    UsedPercent = (1 - fraction) * 100,
-                    ResetsAtLocal = resetsAt.LocalDateTime
-                };
-                // A single taskbar value represents the most constrained Gemini model.
-                if (result.Primary == null || window.RemainingPercent < result.Primary.RemainingPercent ||
-                    (window.RemainingPercent == result.Primary.RemainingPercent &&
-                        window.ResetsAtLocal < result.Primary.ResetsAtLocal))
-                    result.Primary = window;
+                    Dictionary<string, object> bucket = bucketValue as Dictionary<string, object>;
+                    object windowValue, fractionValue, resetValue;
+                    if (bucket == null || !bucket.TryGetValue("window", out windowValue) ||
+                        !string.Equals(windowValue as string, "weekly", StringComparison.OrdinalIgnoreCase) ||
+                        !bucket.TryGetValue("remainingFraction", out fractionValue) || fractionValue == null) continue;
+                    double fraction;
+                    if (!double.TryParse(Convert.ToString(fractionValue, CultureInfo.InvariantCulture), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out fraction) || double.IsNaN(fraction) ||
+                        double.IsInfinity(fraction) || fraction < 0 || fraction > 1) continue;
+                    DateTime? resetLocal = null;
+                    if (bucket.TryGetValue("resetTime", out resetValue) && resetValue != null)
+                    {
+                        DateTimeOffset resetsAt;
+                        if (!DateTimeOffset.TryParse(resetValue as string, CultureInfo.InvariantCulture,
+                            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out resetsAt) ||
+                            resetsAt.UtcDateTime <= now.ToUniversalTime()) continue;
+                        resetLocal = resetsAt.LocalDateTime;
+                    }
+                    QuotaWindowMetric window = new QuotaWindowMetric
+                    {
+                        Name = label + " 周额度",
+                        UsedPercent = (1 - fraction) * 100,
+                        WindowDurationMinutes = 7 * 24 * 60,
+                        ResetsAtLocal = resetLocal
+                    };
+                    // Never infer a weekly window from a five-hour fraction/reset.
+                    result.Windows.Add(window);
+                    if (result.Primary == null || window.RemainingPercent < result.Primary.RemainingPercent ||
+                        (window.RemainingPercent == result.Primary.RemainingPercent &&
+                            window.ResetsAtLocal < result.Primary.ResetsAtLocal)) result.Primary = window;
+                }
             }
             if (result.Primary != null)
             {
-                result.Windows.Add(result.Primary);
                 result.UpdatedAtLocal = now;
-                result.Status = "Antigravity 本机状态；Gemini 最低剩余额度，模型 " + result.Primary.Name;
+                result.Status = "Antigravity 本机周额度接口；window=weekly，" + result.Primary.Name;
             }
             return result;
         }

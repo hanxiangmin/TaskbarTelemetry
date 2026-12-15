@@ -16,13 +16,13 @@ An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU util
 [![MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/hanxiangmin/TaskbarTelemetry?style=flat-square)](https://github.com/hanxiangmin/TaskbarTelemetry/releases/latest)
 
-### [⬇ 下载 v1.0.4 Windows x64 便携版 · 解压即用](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.4/TaskbarTelemetry-v1.0.4-windows-x64.zip)
+### [⬇ 下载 v1.0.5 Windows x64 便携版 · 解压即用](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.5/TaskbarTelemetry-v1.0.5-windows-x64.zip)
 
 [快速开始](#快速开始) · [界面预览](#两种布局自动适配) · [配置手册](docs/GUIDE.md) · [参与开发](CONTRIBUTING.md) · [反馈问题](https://github.com/hanxiangmin/TaskbarTelemetry/issues)
 
 </div>
 
-> **v1.0.4** 接入 Antigravity 中 Gemini 的真实额度与重置倒计时，和 Codex 每 5 秒轮换；双卡布局左下显示额度、右下显示 CPU。[查看更新说明](docs/releases/v1.0.4.md)。
+> **v1.0.5** 精简悬停提示，Gemini 改读周额度，修复 Microsoft Store 安装的 Codex CLI 定位。[查看更新说明](docs/releases/v1.0.5.md)。
 
 ## 少切一次窗口，多看一眼状态
 
@@ -68,7 +68,7 @@ An open-source **Windows taskbar system monitor** for CPU usage, NVIDIA GPU util
 
 ### 下载后直接运行
 
-1. 下载 [**TaskbarTelemetry-v1.0.4-windows-x64.zip**](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.4/TaskbarTelemetry-v1.0.4-windows-x64.zip)。
+1. 下载 [**TaskbarTelemetry-v1.0.5-windows-x64.zip**](https://github.com/hanxiangmin/TaskbarTelemetry/releases/download/v1.0.5/TaskbarTelemetry-v1.0.5-windows-x64.zip)。
 2. 右键 ZIP → **全部解压**，保留整个 `TaskbarTelemetry` 文件夹。
 3. 双击 **TaskbarTelemetry.exe**，由你确认 Windows 管理员提示。小工具会出现在任务栏系统托盘左侧，自动识别单卡 / 双卡。
 
@@ -90,7 +90,7 @@ cd TaskbarTelemetry
 
 本地版双击时会自动请求管理员权限，**由你确认 Windows UAC**。程序不会静默安装驱动；CPU 温度 / 频率读取可能需要额外的官方硬件后端，见 [传感器说明](docs/GUIDE.md#cpu-温度仅非商店自编译版)。缺少传感器不影响其他指标。
 
-- **悬停**：看硬件完整名称、额度窗口及失败原因。
+- **悬停**：查看硬件读数、额度窗口、重置时间和简短来源；文字按 CPU 型号行的宽度换行，保留异常与过期提醒。
 - **右键**：打开配置、调整启动项、配置通知或退出。
 - **自动布局**：正常启动按真实 NVIDIA 数量选择，不需要手动设显卡数量。
 - **布局预览**：退出旧实例后运行 `TaskbarTelemetry.exe --preview-layouts`；预览禁用本进程通知，不禁用系统显卡。
@@ -102,11 +102,11 @@ cd TaskbarTelemetry
 | 来源 | 当前状态 | 显示口径 |
 | :--- | :--- | :--- |
 | **Codex** | 已接入 | 通用套餐额度主窗口的剩余百分比；官方 app-server 优先，本地近期额度快照可回退。 |
-| **Gemini（Antigravity）** | 已接入 | Antigravity 本机状态接口返回的 Gemini 模型剩余百分比和重置倒计时，每 60 秒刷新；需打开并登录 Antigravity。 |
+| **Gemini（Antigravity）** | 已接入 | Antigravity 本机额度摘要接口返回的 Gemini **周额度**及周重置倒计时，每 60 秒刷新；需打开并登录 Antigravity。 |
 | **Kimi** | **待接入 / 尚未完成真实额度验证** | 目前只发现客户端，不展示未经验证的额度。安装或登录 Kimi Code 不等于工具已接通。 |
 | 其他供应商 | 欢迎贡献适配器 | 必须提供真实套餐额度来源，不能拿会话 token 数、API 余额或钱包金额替代。 |
 
-多来源展示框架已具备 **5 秒原位轮换、悬停暂停、过期提示**。Gemini 已安装但尚未取得有效额度时显示 `--%` 和 `--`；其他未连接来源保持隐藏。旧数值最多保留 5 分钟，失效后显示 `--%`，不会猜成 `100%`。多个 Gemini 模型额度不同时，显示最低剩余额度，悬停可核对模型与来源；这是 Antigravity 的模型额度，不代表 Gemini 网页或桌面应用的额度。
+多来源展示框架已具备 **5 秒原位轮换、悬停暂停、过期提示**。Gemini 已安装但尚未取得有效周额度时显示 `--%` 和 `--`，不回退为 5 小时额度；其他未连接来源保持隐藏。旧数值最多保留 5 分钟，失效后显示 `--%`，不会猜成 `100%`。多个 Gemini 分组的周额度不同时，显示最低剩余周额度，悬停可核对分组与来源；这是 Antigravity 的额度，不代表 Gemini 网页或桌面应用的额度。
 
 Antigravity 的同组 Gemini 模型可以共享额度，High / XHigh 推理档位不一定各有独立份额；剩余百分比与重置时间以接口返回为准，参见 [官方额度说明](https://antigravity.google/docs/cli/commands/usage/)。
 
